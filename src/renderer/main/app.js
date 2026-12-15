@@ -5,7 +5,7 @@ const $ = (id) => document.getElementById(id);
 
 const state = { self: {}, settings: {}, devices: [], history: [], transfers: [], shortcutOk: true };
 const view = {
-  pane: 'device', // 'device' | 'settings'
+  pane: 'device', // 'device' | 'settings' | 'room'
   selected: null,
   drafts: new Map(), // deviceId -> { text, files }
   sending: false,
@@ -43,10 +43,12 @@ function deviceRow(d) {
 }
 
 function renderSidebar() {
-  const paired = state.devices.filter((d) => d.trusted);
+  const paired = state.devices.filter((d) => d.trusted && !d.session);
+  const guests = state.devices.filter((d) => d.session);
   const nearby = state.devices.filter((d) => !d.trusted);
   const nodes = [];
   if (paired.length) nodes.push(el('div', { class: 'section-label' }, 'Paired'), ...paired.map(deviceRow));
+  if (guests.length) nodes.push(el('div', { class: 'section-label' }, 'QR session'), ...guests.map(deviceRow));
   nodes.push(el('div', { class: 'section-label' }, 'Nearby'));
   if (nearby.length) nodes.push(...nearby.map(deviceRow));
   else nodes.push(el('div', { class: 'searching' }, 'Looking for devices…'));
@@ -69,7 +71,7 @@ function selectDevice(id) {
 // --------------------------------------------------------------------- pane
 
 function showSection(name) {
-  for (const s of ['thread', 'pair', 'empty', 'settings']) $(`pane-${s}`).hidden = s !== name;
+  for (const s of ['thread', 'pair', 'empty', 'settings', 'room']) $(`pane-${s}`).hidden = s !== name;
 }
 
 function ensureSelection() {
@@ -79,6 +81,10 @@ function ensureSelection() {
 }
 
 function renderPane(switched = false) {
+  if (view.pane === 'room') {
+    showSection('room');
+    return;
+  }
   if (view.pane === 'settings') {
     showSection('settings');
     return;
@@ -101,7 +107,10 @@ function renderPane(switched = false) {
   }
   showSection('thread');
   $('thread-name').textContent = d.name;
+  $('unpair').hidden = d.session && state.room?.role !== 'host';
+  $('unpair').textContent = d.session ? 'Disconnect' : 'Unpair';
   $('thread-sub').textContent = [d.online ? d.address || 'Online' : 'Offline', platformName(d.platform)].filter(Boolean).join(' · ');
+  if (d.session) $('thread-sub').textContent = 'QR session';
   const text = $('composer-text');
   text.disabled = !d.online;
   text.placeholder = d.online ? `Message ${d.name}` : `${d.name} is offline`;
@@ -212,7 +221,7 @@ async function copy(text, btn) {
 // ----------------------------------------------------------------- composer
 
 function saveDraft() {
-  if (!view.selected) return;
+  if (!view.selected || $('pane-thread').hidden) return;
   draft(view.selected).text = $('composer-text').value;
 }
 
@@ -331,12 +340,13 @@ document.addEventListener('drop', async (e) => {
 $('unpair').addEventListener('click', async () => {
   const d = device(view.selected);
   const ok = await localConfirm({
-    title: `Unpair ${d.name}?`,
-    body: 'You will need to pair again before exchanging messages or files.',
-    confirm: 'Unpair',
+    title: d.session ? `Disconnect ${d.name}?` : `Unpair ${d.name}?`,
+    body: d.session ? 'This removes the device for everyone in this session.' : 'You will need to pair again before exchanging messages or files.',
+    confirm: d.session ? 'Disconnect' : 'Unpair',
     danger: true,
   });
-  if (ok) await window.beam.forgetDevice(d.id);
+  if (ok && d.session) await window.beam.room('drop', d.id);
+  else if (ok) await window.beam.forgetDevice(d.id);
 });
 
 // --------------------------------------------------------------------- pair
@@ -388,10 +398,77 @@ $('add-form').addEventListener('submit', async (e) => {
   }
 });
 
+// -------------------------------------------------------------- QR sessions
+
+async function openRoom() {
+  if (view.pane === 'device') saveDraft();
+  view.pane = 'room';
+  renderSidebar();
+  renderPane();
+  const networks = await window.beam.room('networks');
+  $('room-network').replaceChildren(...networks.map(n => el('option', { value: n.address }, n.name + '  ·  ' + n.address)));
+  $('room-host').disabled = !networks.length;
+  if (!networks.length) $('room-network').append(el('option', {}, 'Connect to a private network'));
+  renderRoom();
+}
+
+function roomTime() {
+  const room = state.room;
+  if (!room?.expires) return;
+  const secs = Math.max(0, Math.ceil((room.expires - Date.now()) / 1000));
+  $('room-time').textContent = room.address + '  ·  ' + Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0') + ' left';
+}
+
+function renderRoom() {
+  const room = state.room || {};
+  const count = state.devices.filter(d => d.session).length;
+  $('room-label').textContent = room.role ? 'Manage QR session' : 'Connect by QR';
+  $('room-start').hidden = !!room.role;
+  $('room-hosting').hidden = room.role !== 'host';
+  $('room-guest').hidden = room.role !== 'guest';
+  $('room-info').hidden = !room.role || !!room.code;
+  $('room-count').textContent = count ? count + ' connected' : '';
+  $('room-stop').hidden = !room.role;
+  $('room-stop').textContent = room.role === 'host' ? 'End session' : 'Leave session';
+  $('room-error').textContent = room.error || '';
+  $('room-qr').hidden = $('room-copy').hidden = !room.qr;
+  if (room.qr) $('room-qr').src = room.qr;
+  else $('room-qr').removeAttribute('src');
+  $('room-heading').textContent = room.qr ? 'Scan to join' : 'Invite expired';
+  $('room-time').textContent = 'Create a new code to add more devices.';
+  roomTime();
+  $('guest-heading').textContent = room.code ? 'Waiting for approval' : 'Connected to Beam';
+  $('guest-code').replaceChildren(...(room.code ? [codeBoxes(room.code)] : []));
+  $('guest-instructions').textContent = room.code ? 'Check that the host shows this code before approving.' : 'You can send to everyone in this session.';
+}
+
+async function roomAction(action, value) {
+  const result = await window.beam.room(action, value);
+  if (!result.ok) $('room-error').textContent = result.error;
+  else $('room-link').value = '';
+}
+setInterval(roomTime, 1000);
+$('room-toggle').onclick = $('empty-room').onclick = openRoom;
+$('room-host').onclick = () => roomAction('host', $('room-network').value);
+$('room-join').onsubmit = e => {
+  e.preventDefault();
+  roomAction('join', $('room-link').value.trim());
+};
+$('room-copy').onclick = async () => {
+  $('room-copy').textContent = await window.beam.copyInvite() ? 'Copied' : 'Expired';
+  setTimeout(() => { $('room-copy').textContent = 'Copy link'; }, 1500);
+};
+$('room-renew').onclick = () => roomAction('renew');
+$('room-stop').onclick = async () => {
+  if (state.room?.role === 'host' && state.devices.some(d => d.session) &&
+      !await localConfirm({ title: 'End QR session?', body: 'All guests will disconnect and unfinished transfers will stop.', confirm: 'End session', danger: true })) return;
+  await roomAction('stop');
+};
+
 // ----------------------------------------------------------------- settings
 
 $('open-settings').addEventListener('click', () => {
-  saveDraft();
+  if (view.pane === 'device') saveDraft();
   view.pane = view.pane === 'settings' ? 'device' : 'settings';
   renderSidebar();
   renderPane(true);
@@ -583,7 +660,14 @@ function showPrompt() {
       el('button', { class: `btn ${danger ? 'danger' : 'primary'}`, 'data-default': true, onclick: () => answerPrompt(p, true) }, ok)
     );
   let content;
-  if (p.kind === 'pair-incoming') {
+  if (p.kind === 'room-join') {
+    content = [
+      el('h2', {}, `Let ${p.name} join?`),
+      el('p', {}, 'Check the code on the other screen. This device will be able to see and send to everyone in the QR session.'),
+      codeBoxes(p.sas),
+      actions('Decline', 'Codes match'),
+    ];
+  } else if (p.kind === 'pair-incoming') {
     content = [
       el('h2', {}, `Pair with ${p.name}?`),
       el('p', {}, `Accept only if ${p.name} shows the same code.`),
@@ -642,10 +726,24 @@ window.addEventListener('focus', () => {
 
 function render(keys) {
   const has = (k) => !keys || keys.includes(k);
+  if (has('room')) renderRoom();
   if (has('settings') || has('self') || has('shortcutOk')) renderSettings();
   if (has('update') || has('settings') || has('version')) renderUpdate();
   if (has('devices') || has('history') || has('settings') || has('shortcutOk')) renderSidebar();
   if (has('devices') || has('history') || has('transfers')) {
+    if (has('devices')) {
+      for (const id of view.drafts.keys()) {
+        if (id.startsWith('qr-') && !device(id)) {
+          view.drafts.delete(id);
+          view.lastRead.delete(id);
+        }
+      }
+      if (view.selected?.startsWith('qr-') && !device(view.selected)) {
+        $('thread').replaceChildren();
+        $('composer-text').value = '';
+        view.selected = null;
+      }
+    }
     if (view.selected && !device(view.selected)) view.paneKey = null;
     if (view.pane === 'device' && document.hasFocus() && view.selected) view.lastRead.set(view.selected, Date.now());
     renderPane();

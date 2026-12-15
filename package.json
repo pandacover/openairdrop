@@ -10,8 +10,9 @@
   "scripts": {
     "start": "electron .",
     "start:second": "electron . --beam-profile=.profiles/second",
-    "test": "node --test test/core.test.js",
+    "test": "node --test test/core.test.js test/room.test.js",
     "test:e2e": "node scripts/e2e.js",
+    "test:room": "node scripts/room-e2e.js",
     "icons": "node scripts/gen-icons.js",
     "dist": "electron-builder",
     "dist:win": "electron-builder --win --x64",
@@ -88,9 +89,14 @@
   "devDependencies": {
     "electron": "^45.0.0",
     "electron-builder": "^26.18.0",
-    "playwright-core": "^1.64.1"
+    "jsqr": "^1.4.0",
+    "playwright-core": "^1.64.1",
+    "pngjs": "^7.0.0"
   },
   "dependencies": {
-    "electron-updater": "^6.8.11"
+    "electron-updater": "^6.8.11",
+    "qrcode": "^1.5.4",
+    "tweetnacl": "^1.0.3",
+    "ws": "^8.23.2"
   }
 }

@@ -14,6 +14,10 @@ function pairedDevices() {
 function ensureSelection() {
   const list = pairedDevices();
   if (list.some((d) => d.id === state.selected)) return;
+  if (state.selected?.startsWith('qr-') && (state.files.length || $('text').value.trim())) {
+    setStatus('Device disconnected. Select another recipient.', 'error');
+    return;
+  }
   const last = list.find((d) => d.id === state.settings.lastDeviceId && d.online);
   state.selected = (last || list.find((d) => d.online) || list[0] || {}).id || null;
 }
@@ -35,7 +39,7 @@ function renderDevices() {
           onclick: () => select(d.id),
         },
         el('span', { class: `dot${d.online ? ' on' : ''}` }),
-        d.name
+        d.session ? d.name + ' (QR)' : d.name
       )
     )
   );
@@ -66,7 +70,7 @@ async function addFiles(paths) {
 
 function updateSendButton() {
   const hasContent = $('text').value.trim() || state.files.length;
-  $('send').disabled = state.sending || !state.selected || !hasContent;
+  $('send').disabled = state.sending || !pairedDevices().some(d => d.id === state.selected) || !hasContent;
 }
 
 function autoGrow() {

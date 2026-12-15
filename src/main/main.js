@@ -28,6 +28,7 @@ const { generateIdentity, exportIdentity, importIdentity, formatFingerprint } = 
 const { sanitizeFileName } = require('../core/files');
 const { JsonStore } = require('./store');
 const { Updater } = require('./updater');
+const { RoomManager } = require('./room');
 
 // ------------------------------------------------------------------ startup
 
@@ -55,6 +56,7 @@ const DEFAULT_SHORTCUT = 'CommandOrControl+Shift+Space';
 const POPUP_WIDTH = 600;
 
 let settings, trustedStore, historyStore, identity, node, discovery, updater;
+let rooms;
 let tray = null;
 let mainWindow = null;
 let popupWindow = null;
@@ -64,6 +66,7 @@ let quitting = false;
 let dialogOpen = false;
 
 const manualDevices = new Map(); // id -> { id, name, address, port }
+let sessionHistory = []; // Temporary QR peers have no persistent identity.
 const transfers = new Map(); // id -> transfer view model
 const outgoingAborts = new Map(); // id -> AbortController
 const prompts = new Map(); // id -> { resolve, data }
@@ -119,6 +122,7 @@ function listDevices() {
     const d = out.get(p.id) || { id: p.id, trusted: false };
     out.set(p.id, { ...d, name: p.name, platform: p.platform, online: true, address: p.address });
   }
+  for (const device of rooms?.devices() || []) out.set(device.id, device);
   return [...out.values()].sort((a, b) => b.online - a.online || b.trusted - a.trusted || a.name.localeCompare(b.name));
 }
 
@@ -138,7 +142,8 @@ function publicState() {
     settings: settings.data,
     shortcutOk,
     devices: listDevices(),
-    history: historyStore.data.items,
+    room: rooms?.state(),
+    history: sessionHistory.concat(historyStore.data.items),
     transfers: [...transfers.values()],
     version: app.getVersion(),
     update: updater ? updater.state : { status: 'disabled' },
@@ -168,6 +173,14 @@ function pushState(...keys) {
 
 function addHistory(entry) {
   const item = { id: crypto.randomUUID(), ts: Date.now(), ...entry };
+  if (entry.peer.id.startsWith('qr-')) {
+    if (rooms.devices().some(d => d.id === entry.peer.id)) {
+      sessionHistory.unshift(item);
+      sessionHistory.length = Math.min(sessionHistory.length, 500);
+      pushState('history');
+    }
+    return item;
+  }
   historyStore.data.items.unshift(item);
   historyStore.data.items.length = Math.min(historyStore.data.items.length, 500);
   historyStore.save();
@@ -334,14 +347,16 @@ async function sendTo({ deviceId, text, paths }) {
   const id = crypto.randomUUID();
   const ac = new AbortController();
   outgoingAborts.set(id, ac);
-  settings.data.lastDeviceId = deviceId;
-  settings.save();
+  if (!device.session) {
+    settings.data.lastDeviceId = deviceId;
+    settings.save();
+  }
   if (files.length) {
     setTransfer(id, { direction: 'out', peerId: deviceId, peer: device.name, files: files.map((f) => path.basename(f)), total: 0, done: 0, status: 'active' });
   }
   try {
     let lastPush = 0;
-    await node.send(targetFor(deviceId), { text, files }, {
+    const options = {
       signal: ac.signal,
       onProgress: ({ sent, total }) => {
         const now = Date.now();
@@ -350,7 +365,9 @@ async function sendTo({ deviceId, text, paths }) {
           setTransfer(id, { done: sent, total });
         }
       },
-    });
+    };
+    if (device.session) await rooms.send(deviceId, { text, files }, options);
+    else await node.send(targetFor(deviceId), { text, files }, options);
     const peer = { id: deviceId, name: device.name };
     if (text) addHistory({ direction: 'out', kind: 'text', peer, text });
     for (const f of files) addHistory({ direction: 'out', kind: 'file', peer, path: f, name: path.basename(f), size: fs.statSync(f).size });
@@ -575,13 +592,20 @@ async function openDownloads() {
 // --------------------------------------------------------------------- IPC
 
 function historyItem(id) {
-  return historyStore.data.items.find((i) => i.id === id && i.kind === 'file');
+  return sessionHistory.concat(historyStore.data.items).find((i) => i.id === id && i.kind === 'file');
 }
 
 function registerIpc() {
   const handle = (ch, fn) => ipcMain.handle(ch, (_e, ...args) => fn(...args));
 
   handle('get-state', () => publicState());
+  handle('room', (action, value) => rooms.action(action, value));
+  handle('copy-invite', () => {
+    const invite = rooms.room?.invite;
+    if (!invite || Date.now() >= invite.expires) return false;
+    clipboard.writeText(invite.url);
+    return true;
+  });
   handle('send', (payload) => sendTo(payload || {}));
   handle('pair', (deviceId) => pairWith(String(deviceId)));
   handle('add-device', (address) => addManualDevice(address));
@@ -640,7 +664,10 @@ function registerIpc() {
     const renamed = next.deviceName !== settings.data.deviceName;
     settings.data = next;
     settings.save();
-    if (renamed) discovery?.update({ name: deviceName() });
+    if (renamed) {
+      discovery?.update({ name: deviceName() });
+      rooms.room?.publish?.();
+    }
     pushState('settings', 'self', 'shortcutOk');
     updateTray();
     return { ok: !error, error, shortcutOk };
@@ -671,6 +698,7 @@ function registerIpc() {
   handle('open-downloads', () => openDownloads());
   handle('copy-text', (text) => clipboard.writeText(String(text)));
   handle('clear-history', () => {
+    sessionHistory = [];
     historyStore.data.items = [];
     historyStore.save();
     pushState('history');
@@ -714,6 +742,7 @@ app.on('before-quit', () => {
 });
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  rooms?.room?.close();
   discovery?.stop();
   node?.close();
   settings?.flush();
@@ -741,6 +770,14 @@ app.whenReady().then(async () => {
 
   registerIpc();
   await startNetwork();
+  rooms = new RoomManager({
+    node, prompt,
+    changed: () => {
+      const active = new Set(rooms.devices().map(d => d.id));
+      sessionHistory = sessionHistory.filter(h => active.has(h.peer.id));
+      pushState('devices', 'room', 'history');
+    },
+  });
   createMainWindow();
   createPopup();
   createTray();

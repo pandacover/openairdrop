@@ -28,6 +28,7 @@
           <div id="add-status" class="add-status"></div>
         </form>
         <button class="update-pill" id="update-pill" hidden></button>
+        <button class="text-btn" id="room-toggle"><span data-icon="qr" data-size="14"></span><span id="room-label">Connect by QR</span></button>
         <button class="text-btn" id="add-toggle"><span data-icon="plus" data-size="14"></span> Add by address</button>
         <div class="shortcut-hint" id="shortcut-hint" title="Open quick send from anywhere"></div>
       </div>
@@ -84,8 +85,55 @@
         <div class="empty">
           <div class="empty-title">No devices found yet</div>
           <p class="muted">
-            Open Beam on another computer on the same network and it will appear on the left. If it doesn't, your network
-            may block discovery. Add it by address instead.
+            Open Beam on another computer on this network, or connect a phone or laptop by QR code.
+          </p>
+          <button class="btn primary" id="empty-room">Connect by QR</button>
+        </div>
+      </section>
+
+      <section id="pane-room" class="pane-section" hidden>
+        <header class="pane-head">
+          <div class="pane-title"><span class="name">QR session</span><span class="sub" id="room-count"></span></div>
+          <button class="text-btn danger" id="room-stop" hidden>End session</button>
+        </header>
+        <div class="room-body">
+          <div id="room-start">
+            <h2>Connect a phone or laptop</h2>
+            <p>Everyone you approve can see each other and exchange files and messages. Use a trusted Wi-Fi network. The browser page loads over local HTTP.</p>
+            <label for="room-network">Share on</label>
+            <div class="room-actions">
+              <select id="room-network"></select>
+              <button class="btn primary" id="room-host">Show QR code</button>
+            </div>
+            <form id="room-join">
+              <h2>Join another session</h2>
+              <p>Paste the invite link from the computer showing the QR code.</p>
+              <div class="room-actions">
+                <input type="text" aria-label="Beam invite link" autocomplete="off" spellcheck="false" placeholder="Beam invite link" id="room-link" required />
+                <button class="btn" type="submit">Join</button>
+              </div>
+            </form>
+          </div>
+          <div id="room-hosting" hidden>
+            <img id="room-qr" alt="Scan with your phone camera to join Beam" />
+            <div>
+              <h2 id="room-heading">Scan to join</h2>
+              <p>Use your phone’s camera on the same Wi-Fi, or copy the link for a laptop. Check each code before approving. Everyone who joins can send to each other.</p>
+              <p class="mono" id="room-time"></p>
+              <div class="room-actions">
+                <button class="btn primary" id="room-copy">Copy link</button>
+                <button class="btn" id="room-renew">New code</button>
+              </div>
+            </div>
+          </div>
+          <div id="room-guest" hidden>
+            <h2 id="guest-heading"></h2>
+            <div id="guest-code"></div>
+            <p id="guest-instructions"></p>
+          </div>
+          <p id="room-error" role="status" class="error"></p>
+          <p id="room-info" hidden>
+            Select a device in the sidebar to send up to 128 MiB at a time. Keep Beam and any browser tabs open. Ending the session disconnects everyone.
           </p>
         </div>
       </section>
@@ -161,8 +209,8 @@
           </div>
 
           <p class="footnote muted">
-            Devices connect directly over your local network. Every connection is end-to-end encrypted (X25519, AES‑256‑GCM)
-            and authenticated with each device's own Ed25519 key. Nothing passes through or is stored on a server.
+            Paired computers connect directly with end-to-end encryption. QR sessions use temporary keys and route
+            encrypted transfers through the host. Only join on trusted networks because the browser page loads over HTTP.
           </p>
         </div>
       </section>

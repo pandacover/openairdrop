@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Beam</title>
+  <link rel="stylesheet" href="/mobile.css">
+  <script defer src="/nacl.js"></script>
+  <script defer src="/protocol.js"></script>
+  <script defer src="/guest.js"></script>
+  <script defer src="/mobile.js"></script>
+</head>
+<body>
+  <header>
+    <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true">
+      <rect width="24" height="24" rx="6" fill="currentColor"/>
+      <g stroke="var(--bg)" stroke-width="1.8"><path d="m8 16 7-7"/><circle cx="8" cy="16" r="1.9" fill="var(--bg)"/><circle cx="16" cy="8" r="2.2"/></g>
+    </svg>
+    Beam
+    <button id="leave" hidden>Leave</button>
+  </header>
+  <main>
+    <form id="join">
+      <h1>Join a QR session</h1>
+      <p>Everyone in this session can see your device name and offer you files and messages.</p>
+      <label for="name">Your device name</label>
+      <input id="name" maxlength="64" autocomplete="off" required>
+      <button class="primary">Join session</button>
+      <p class="note">Only join on trusted Wi-Fi. Keep this page open while sharing.</p>
+    </form>
+    <section id="waiting" hidden>
+      <h1>Check the code</h1>
+      <p>Ask the host to approve your device if this code matches.</p>
+      <strong id="code"></strong>
+    </section>
+    <section id="connected" hidden>
+      <h1>Send to</h1>
+      <form id="send">
+        <select id="recipient" aria-label="Send to" required></select>
+        <textarea rows="4" id="message" placeholder="Write a message" aria-label="Message"></textarea>
+        <div class="actions">
+          <label class="attach" for="files">Attach files</label>
+          <input type="file" multiple id="files">
+          <button id="send-button" class="primary" disabled>Send</button>
+        </div>
+        <div id="attachments"></div>
+        <p id="status" role="status"></p>
+      </form>
+      <p class="note">Keep this page open to receive transfers. Up to 128 MiB per send.</p>
+    </section>
+    <section id="ended" hidden><h1>Disconnected</h1><p>Scan a current Beam code to join again.</p></section>
+    <section id="inbox" hidden>
+      <h2>Received</h2>
+      <p class="note">Save files before closing this page.</p>
+      <div id="items"></div>
+    </section>
+  </main>
+  <dialog id="offer">
+    <h2 id="sender"></h2>
+    <p id="description"></p>
+    <div class="actions"><button id="decline">Decline</button><button id="accept" class="primary">Accept</button></div>
+  </dialog>
+</body>
+</html>

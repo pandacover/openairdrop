@@ -7,6 +7,8 @@ const invoke = (ch, ...args) => ipcRenderer.invoke(ch, ...args);
 
 contextBridge.exposeInMainWorld('beam', {
   getState: () => invoke('get-state'),
+  room: (action, value) => invoke('room', action, value),
+  copyInvite: () => invoke('copy-invite'),
   send: (payload) => invoke('send', payload),
   pair: (deviceId) => invoke('pair', deviceId),
   addDevice: (address) => invoke('add-device', address),

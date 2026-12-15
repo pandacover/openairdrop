@@ -1,12 +1,11 @@
 # Beam
 
-Send text and files straight to your other computers on the same network: end-to-end encrypted, peer-to-peer, and nothing stored in between.
-Runs on Windows, macOS and Linux (Electron).
+Send text and files on the same network. Beam runs on Windows, macOS and Linux (Electron). Phones and other computers can join a temporary QR session in a browser.
 
 - **Quick send from anywhere.** Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> (<kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> on macOS) to open a small floating box. Type, paste or drop files, then press <kbd>Enter</kbd>.
 - **Finds devices automatically** over UDP broadcast. If your network blocks broadcasts, you can add a device by IP address.
-- **Direct TCP between devices.** No server, relay or cloud, so nothing is stored on the network. Files are streamed in 256 KB encrypted chunks, with backpressure.
-- **End-to-end encrypted and authenticated.** Each device has its own key pair. You pair two devices once by comparing a 6-digit code.
+- **Direct TCP between paired computers.** Files stream in encrypted 256 KB chunks, with backpressure. Each computer has its own key pair. Pair once by comparing a 6-digit code.
+- **QR sessions for phones and laptops.** A computer running Beam hosts the session and forwards encrypted transfers between approved devices on the same LAN.
 
 ## Getting started
 
@@ -22,6 +21,20 @@ Do this on two computers that are on the same Wi-Fi or LAN:
 3. You're done. Press the shortcut, pick the device (<kbd>Alt</kbd>+<kbd>1..9</kbd>), type or attach, and press <kbd>Enter</kbd>.
 
 Received files go to `Downloads/Beam` (you can change this in Settings). Received text appears under **Activity** and in a notification. You can also have it copied to the clipboard automatically.
+
+### Connect a phone or another laptop
+
+1. On one computer, open **Connect by QR**, choose the Wi-Fi or Ethernet interface and select **Show QR code**.
+2. Scan with the phone's Camera app. Open the link, enter a recognizable device name and tap **Join session**. A laptop can open **Copy link** in a browser or paste that link into **Connect by QR → Join another session** in Beam.
+3. Compare the six digits on the joining screen with the host's prompt. Approve only if they match. Repeat with the same QR code for each device. Invites expire after five minutes. **New code** replaces the invitation without removing existing guests.
+4. Pick the recipient in **Send to**, the desktop sidebar, or Quick Send. The recipient accepts each transfer. On a phone, use **Save** in the inbox to download each file before leaving the page.
+5. Keep the host running and the browser pages open. The host can **Disconnect** a guest or **End session** for everyone. If a phone suspends the page and disconnects, scan again.
+
+Use trusted Wi-Fi. The QR URL pins the session host's public key and carries a random invitation secret in the fragment. The host serves the browser code over local HTTP, so an attacker who can replace that page could compromise a browser session. The host controls the device directory. Only approved session members are listed. Existing desktop pairings stay private.
+
+Each participant generates a temporary X25519 key pair. Transfers use separate per-direction keys and authenticated XSalsa20-Poly1305 packets with sequence checks. The host sees routes and traffic sizes and forwards encrypted guest-to-guest packets without recording their contents in history. Desktop QR conversations stay in memory until the device leaves. Saved desktop files remain in the configured downloads folder.
+
+The host binds a temporary TCP port on the selected private IPv4 interface. The network must allow devices to reach that port. QR sessions support up to 16 guests, 64 files and 128 MiB per batch, and one incoming batch per device at a time. Browser inboxes hold up to 256 MiB or 100 batches. Paired desktop transfers keep their original streaming protocol.
 
 ### Quick-send popup keys
 
@@ -84,7 +97,7 @@ npm run dist:mac     # DMG, Apple silicon    (must be built on macOS)
 npm run dist:linux   # AppImage + .deb       (build on Linux)
 ```
 
-## Security design
+## Security design for paired computers
 
 | Concern | How Beam handles it |
 | --- | --- |
@@ -116,6 +129,7 @@ Wire protocol: see `src/core/handshake.js` (handshake) and `src/core/node.js` (m
 ```bash
 npm test               # protocol/crypto/transfer tests (plain Node, no Electron)
 npm run test:e2e       # launches two real app instances, pairs them via the UI, sends text + a 20 MiB file
+npm run test:room      # two desktops + two WebKit phone contexts (install Playwright WebKit first)
 npm run start:second   # run a second instance with its own identity (for testing on one machine)
 npm run icons          # regenerate icons
 ```
@@ -131,6 +145,7 @@ src/core/      networking + crypto, no Electron dependency (tested with node --t
   framing.js     length-prefixed frames + AES-GCM channel
   node.js        server/client: pairing, offers, text and file streaming
   discovery.js   UDP broadcast presence
+src/room/      temporary QR host, shared encrypted transport, mobile browser UI
 src/main/      Electron main process: tray, global shortcut, windows, IPC, storage
 src/preload/   the only bridge between UI and main (contextBridge)
 src/renderer/  main window + quick-send popup (plain HTML/CSS/JS)
