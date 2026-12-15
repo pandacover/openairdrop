@@ -105,6 +105,10 @@
               <select id="room-network"></select>
               <button class="btn primary" id="room-host">Show QR code</button>
             </div>
+            <div id="saved-host" class="room-actions" hidden>
+              <button class="btn" id="resume-guest">Reconnect</button>
+              <button class="text-btn danger" id="forget-host">Forget host</button>
+            </div>
             <form id="room-join">
               <h2>Join another session</h2>
               <p>Paste the invite link from the computer showing the QR code.</p>
@@ -118,7 +122,8 @@
             <img id="room-qr" alt="Scan with your phone camera to join Beam" />
             <div>
               <h2 id="room-heading">Scan to join</h2>
-              <p>Use your phone’s camera on the same Wi-Fi, or copy the link for a laptop. Check each code before approving. Everyone who joins can send to each other.</p>
+              <p id="room-help">Use your phone’s camera on the same Wi-Fi, or copy the link for a laptop. Check each code before approving. Everyone who joins can send to each other.</p>
+              <p class="mono" id="room-origin"></p>
               <p class="mono" id="room-time"></p>
               <div class="room-actions">
                 <button class="btn primary" id="room-copy">Copy link</button>
@@ -133,7 +138,7 @@
           </div>
           <p id="room-error" role="status" class="error"></p>
           <p id="room-info" hidden>
-            Select a device in the sidebar to send up to 128 MiB at a time. Keep Beam and any browser tabs open. Ending the session disconnects everyone.
+            Remembered devices can reconnect when Beam restarts. Ending the session pauses sharing. Select a device in the sidebar to send up to 128 MiB at a time.
           </p>
         </div>
       </section>

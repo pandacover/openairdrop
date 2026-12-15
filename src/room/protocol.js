@@ -229,7 +229,15 @@
     }
   }
 
-  const api = { Link, Endpoint, hex, keyBytes, random, MAX_PACKET, LIMIT };
+  // Sign only domain-separated QR handshakes, never arbitrary network bytes.
+  const proof = (role, challenge, host, guest = '') =>
+    encoder.encode(['Beam-QR-v2', role, challenge, host, guest].join(':'));
+  function verify(publicKey, signature, message) {
+    if (!/^[a-f0-9]{128}$/.test(signature)) return false;
+    const bytes = new Uint8Array(signature.match(/../g).map(b => parseInt(b, 16)));
+    return nacl.sign.detached.verify(message, bytes, keyBytes(publicKey));
+  }
+  const api = { Link, Endpoint, hex, keyBytes, random, proof, verify, MAX_PACKET, LIMIT };
   if (typeof module === 'object') module.exports = api;
   else window.BeamRoom = api;
 })(typeof module === 'object' ? require('tweetnacl') : window.nacl);

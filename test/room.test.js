@@ -4,6 +4,10 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { Endpoint, Link, LIMIT } = require('../src/room/protocol');
 const { Host } = require('../src/room/host');
+const { Guest } = require('../src/room/guest');
+const { WebSocket } = require('ws');
+const nacl = require('tweetnacl');
+const { hex } = require('../src/room/protocol');
 const { RoomManager } = require('../src/main/room');
 
 function endpoints(callbacks) {
@@ -92,6 +96,58 @@ test('HTTP host serves only client assets and never embeds the invite secret', a
   assert.equal((await fetch(new URL('/host.js', invite.url))).status, 404);
   assert.equal((await fetch(invite.url, { method: 'POST' })).status, 404);
   assert.notEqual((await host.renew()).token, invite.token);
+});
+
+test('remembered devices must prove possession of the enrolled key on every new connection', { timeout: 10000 }, async t => {
+  const saved = {};
+  let prompts = 0;
+  const host = new Host({
+    saved, name: () => 'Host', changed() {}, closed() {}, persist() {},
+    approve: async () => { prompts++; return prompts === 1 ? 'remember' : true; },
+  });
+  t.after(() => host.close());
+  const invite = await host.start('127.0.0.1');
+  const { origin, hash } = new URL(invite.url);
+  const identity = nacl.sign.keyPair();
+  const key = hex(identity.publicKey);
+  const hostKey = hex(host.identity.pub);
+  let previous;
+  function connect({ pin = hostKey, sign = message => hex(nacl.sign.detached(message, identity.secretKey)) } = {}) {
+    return new Promise(resolve => {
+      const guest = new Guest({
+        paired: signer => { guest.pinned = signer; },
+        closed: reason => resolve({ error: reason || 'closed' }),
+        changed: () => resolve({ guest }),
+      });
+      t.after(() => guest.close());
+      const socket = new WebSocket('ws://' + host.authority + '/room/v2', { origin });
+      guest.connect(socket, pin ? '' : hash.slice(1), 'Phone', { publicKey: key, sign }, pin);
+    });
+  }
+  const first = await connect({ pin: null, sign: msg => {
+    previous = hex(nacl.sign.detached(msg, identity.secretKey));
+    return previous;
+  } });
+  assert.equal(first.guest.pinned, hostKey);
+  const stable = saved[key].id;
+  first.guest.close();
+  const temporary = await connect({ pin: null });
+  assert.equal(temporary.guest.pinned, undefined);
+  temporary.guest.close();
+  host.invite = null;
+  assert.equal((await connect({ sign: () => previous })).error, 'closed');
+  assert.equal((await connect({ pin: 'a'.repeat(64) })).error, 'mismatch');
+  const resumed = await connect();
+  assert.equal(resumed.guest.pinned, hostKey);
+  assert.notEqual(resumed.guest.id, first.guest.id);
+  assert.equal(saved[key].id, stable);
+  assert.equal(prompts, 2);
+  // Leave an invite active so an unknown browser can still contact the host.
+  await host.renew();
+  host.forget(stable);
+  assert.equal((await connect()).error, 'revoked');
+  assert.equal(Object.keys(saved).length, 0);
+  assert.equal(prompts, 2);
 });
 
 test('desktop only joins Beam links on a private address', async () => {

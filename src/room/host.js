@@ -7,7 +7,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { WebSocketServer } = require('ws');
 const QRCode = require('qrcode');
-const { Endpoint, Link, hex, keyBytes, random, MAX_PACKET } = require('./protocol');
+const { Endpoint, Link, hex, keyBytes, random, proof, verify, MAX_PACKET } = require('./protocol');
+const { generateIdentity } = require('../core/identity');
 
 function networks() {
   const result = [];
@@ -36,12 +37,14 @@ function clientAssets() {
 class Host extends Endpoint {
   constructor(callbacks) {
     super(callbacks);
+    this.identity = callbacks.identity || generateIdentity();
+    this.saved = callbacks.saved || {};
     this.members = new Map();
     this.used = new Set();
     this.devices = [];
   }
 
-  async start(address) {
+  async start(address, port = 0, invite = true) {
     const assets = clientAssets();
     const server = this.server = http.createServer((req, res) => {
       const file = assets.get(req.url);
@@ -59,16 +62,17 @@ class Host extends Endpoint {
     server.maxConnections = 64;
     await new Promise((resolve, reject) => {
       server.once('error', reject);
-      server.listen(0, address, resolve);
+      server.listen(port, address, resolve);
     });
     this.address = address;
     this.authority = address + ':' + server.address().port;
     this.wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PACKET, perMessageDeflate: false });
     server.on('upgrade', (req, socket, head) => {
-      if (req.url !== '/room' || req.headers.host !== this.authority ||
-          req.headers.origin !== 'http://' + this.authority || this.wss.clients.size >= 16 ||
-          !this.invite || Date.now() >= this.invite.expires) return socket.destroy();
-      this.wss.handleUpgrade(req, socket, head, ws => this.accept(ws));
+      const v2 = req.url === '/room/v2';
+      if ((!v2 && req.url !== '/room') || req.headers.host !== this.authority ||
+          req.headers.origin !== 'http://' + this.authority || this.wss.clients.size >= 20 ||
+          (!v2 && !this.invite)) return socket.destroy();
+      this.wss.handleUpgrade(req, socket, head, ws => this.accept(ws, v2));
     });
     this.heartbeat = setInterval(() => {
       for (const socket of this.wss.clients) {
@@ -79,7 +83,7 @@ class Host extends Endpoint {
         }
       }
     }, 15000);
-    return this.renew();
+    if (invite) return this.renew();
   }
 
   async renew() {
@@ -91,16 +95,20 @@ class Host extends Endpoint {
     this.expiry = setTimeout(() => {
       this.invite = null;
       this.callbacks.changed(this.devices);
-      if (!this.members.size) this.close();
+      this.closeIfIdle();
     }, 300000);
     return this.invite;
   }
 
-  accept(ws) {
+  closeIfIdle() {
+    if (!this.members.size && !this.invite && !Object.keys(this.saved).length) this.close();
+  }
+
+  accept(ws, v2) {
     const challenge = crypto.randomBytes(16);
     const controller = new AbortController();
     let id, pending = false;
-    const timer = setTimeout(() => ws.terminate(), 65000);
+    let timer = setTimeout(() => ws.terminate(), 10000);
     ws.alive = true;
     ws.on('pong', () => { ws.alive = true; });
     ws.on('error', () => ws.terminate());
@@ -114,25 +122,50 @@ class Host extends Endpoint {
         if (!binary || packet.length < 80 || pending) throw Error('Invalid packet');
         const route = hex(packet.subarray(0, 32));
         if (!id) {
-          if (packet.length > 1024 || this.used.has(route)) throw Error('Invalid join');
+          if (packet.length > 2048 || this.used.has(route)) throw Error('Invalid join');
           const link = new Link(this.keys, route);
           const { header: h } = link.open(packet);
-          if (!this.invite || Date.now() >= this.invite.expires || h.token !== this.invite.token ||
-              h.type !== 'join' || h.challenge !== hex(challenge) || typeof h.name !== 'string' ||
+          const resume = h.type === 'resume';
+          if ((!resume && (h.type !== 'join' || !this.invite || Date.now() >= this.invite.expires || h.token !== this.invite.token)) ||
+              h.challenge !== hex(challenge) || typeof h.name !== 'string' ||
               !h.name.trim() || h.name.length > 64 || typeof h.code !== 'string' ||
               !/^\d{6}$/.test(h.code)) throw Error('Invalid invite');
           const name = h.name.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '').trim();
           if (!name) throw Error('Invalid name');
+          const signer = v2 && h.signer;
+          if (signer && !verify(signer, h.signature, proof('guest', h.challenge, this.id, route))) throw Error('Invalid proof');
+          const saved = signer && this.saved[signer];
+          const refuse = reason => {
+            const response = link.seal({ type: 'disconnect', reason });
+            response.set(this.keys.publicKey);
+            ws.send(response);
+            ws.close();
+          };
+          if (resume && !saved) return refuse('revoked');
           this.used.add(route);
           pending = true;
+          clearTimeout(timer);
+          timer = setTimeout(() => ws.terminate(), 65000);
           const invite = this.invite;
-          this.callbacks.approve(name, h.code, controller.signal).then(ok => {
-            if (!ok || this.closed || this.invite !== invite || ws.readyState !== 1) return ws.terminate();
+          const decision = resume ? Promise.resolve('remember') :
+            this.callbacks.approve(name, h.code, controller.signal, !!signer);
+          decision.then(ok => {
+            if (this.closed || ws.readyState !== 1) return;
+            if (!ok || (!resume && (this.invite !== invite || Date.now() >= invite.expires))) return refuse('declined');
+            if (resume && this.saved[signer] !== saved) return refuse('revoked');
+            const remember = signer && ok === 'remember';
+            const existing = remember && [...this.members].find(([, member]) => member.signer === signer);
+            if (existing) this.drop(existing[0], 'replaced');
+            if (this.members.size >= 16) return refuse('full');
+            if (remember && !resume) {
+              this.saved[signer] = { id: this.saved[signer]?.id || random(), name };
+              this.callbacks.persist();
+            }
             clearTimeout(timer);
             pending = false;
             id = route;
             this.links.set(id, link);
-            this.members.set(id, { ws, name });
+            this.members.set(id, { ws, name: resume ? saved.name : name, signer: remember ? signer : null });
             this.publish();
           }).catch(() => ws.terminate());
           return;
@@ -147,7 +180,10 @@ class Host extends Endpoint {
         }
       } catch { ws.terminate(); }
     });
-    ws.send(challenge);
+    if (v2) {
+      const signature = crypto.sign(null, proof('host', hex(challenge), this.id), this.identity.privateKey);
+      ws.send(Buffer.concat([challenge, this.keys.publicKey, this.identity.pub, signature]));
+    } else ws.send(challenge);
   }
 
   publish() {
@@ -156,10 +192,10 @@ class Host extends Endpoint {
       let name = member.name;
       for (let i = 2; names.has(name); i++) name = member.name.slice(0, 59) + ' (' + i + ')';
       names.add(name);
-      return { id, name };
+      return { id, name, stable: this.saved[member.signer]?.id };
     });
     const devices = [{ id: this.id, name: this.callbacks.name() }, ...this.devices];
-    for (const { id } of this.devices) this.write(id, { type: 'directory', devices });
+    for (const { id, stable } of this.devices) this.write(id, { type: 'directory', devices, remembered: !!stable });
     this.callbacks.changed(this.devices);
   }
 
@@ -177,14 +213,28 @@ class Host extends Endpoint {
     ws.send(packet);
   }
 
-  drop(id) {
+  forget(stable) {
+    const entry = Object.entries(this.saved).find(([, d]) => d.id === stable);
+    if (!entry) return;
+    delete this.saved[entry[0]];
+    this.callbacks.persist();
+    for (const [id, member] of this.members) {
+      if (member.signer === entry[0]) this.drop(id, 'revoked');
+    }
+    this.closeIfIdle();
+  }
+
+  drop(id, reason) {
     const member = this.members.get(id);
     if (!member) return;
+    if (reason && member.ws.readyState === 1) {
+      this.write(id, { type: 'disconnect', reason });
+      member.ws.close();
+    } else member.ws.terminate();
     this.members.delete(id);
     this.remove(id);
-    member.ws.terminate();
     this.publish();
-    if (!this.members.size && !this.invite) this.close();
+    this.closeIfIdle();
   }
 
   close() {

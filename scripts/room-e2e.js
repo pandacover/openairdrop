@@ -45,8 +45,8 @@ function decode(data) {
 }
 
 async function run() {
-  const host = await desktop('Kitchen');
-  const laptop = await desktop('Office');
+  let host = await desktop('Kitchen');
+  let laptop = await desktop('Office');
   browser = await webkit.launch({ executablePath: process.env.BEAM_WEBKIT || undefined });
   await host.click('#room-host');
   await host.waitForSelector('#room-qr');
@@ -138,17 +138,54 @@ async function run() {
   const rejected = await phone('Rejected', renewed, false);
   await host.click('#modal .btn:not([data-default])');
   await rejected.waitForSelector('#ended');
+  const aliceId = async () => host.evaluate(async () =>
+    (await window.beam.getState()).devices.find(d => d.name === 'Alice' && d.session)?.id);
+  const id = await aliceId();
+  assert.ok(id);
+  await a.reload();
+  await a.waitForSelector('#connected');
+  assert.equal(await aliceId(), id);
+  await a.click('#leave');
+  await host.waitForSelector('.device-row.offline:has-text("Alice")');
+  await a.click('#reconnect');
+  await a.waitForSelector('#connected');
+  await host.waitForSelector('.device-row:not(.offline):has-text("Alice")');
+  await apps[1].close();
+  await host.waitForSelector('.device-row.offline:has-text("Office")');
+  laptop = await desktop('Office');
+  await laptop.waitForSelector('.device-row:has-text("Alice")');
+  await apps[0].close();
+  await a.waitForSelector('#ended');
+  host = await desktop('Kitchen');
+  await a.waitForSelector('#connected', { timeout: 20000 });
+  await a.waitForFunction(() => document.querySelector('#recipient').options.length >= 3);
+  await host.waitForSelector('.device-row:not(.offline):has-text("Office")');
+  assert.equal(await aliceId(), id);
+  assert.equal(await host.isVisible('#room-qr'), false);
+  assert.equal(await host.isVisible('#modal'), false);
+  await send(a, 'Bob', 'after restart');
+  await receive(b, 'after restart');
+  console.log('Browser reload, manual rejoin, desktop guest and host restart passed without a new invite');
   await host.click('.device-row:has-text("Bob")');
   await host.click('#unpair');
   await host.click('#modal [data-default]');
   await b.waitForSelector('#ended');
   await a.waitForFunction(() => !document.querySelector('#recipient').textContent.includes('Bob'));
+  await b.reload();
+  await b.waitForSelector('#ended');
+  assert.equal(await b.isVisible('#connected'), false);
   await host.click('#room-toggle');
   await host.click('#room-stop');
   await host.click('#modal [data-default]');
   await a.waitForSelector('#ended');
-  await laptop.waitForSelector('#room-label:has-text("Connect by QR")');
-  console.log('Decline, invite rotation, join rejection, individual removal and shutdown passed');
+  await laptop.click('#room-toggle');
+  await laptop.waitForSelector('#guest-heading:has-text("Reconnecting")');
+  await host.click('#room-host');
+  await a.waitForSelector('#connected', { timeout: 20000 });
+  await laptop.waitForSelector('.device-row:has-text("Alice")');
+  await host.waitForSelector('.device-row:not(.offline):has-text("Alice")');
+  assert.equal(await host.isVisible('.device-row:has-text("Bob")'), false);
+  console.log('Decline, invite rotation, rejection, persistent revocation, pause and resume passed');
 }
 
 fs.mkdirSync(work, { recursive: true });
@@ -161,5 +198,5 @@ run().catch(async error => {
   console.log(work);
 }).finally(async () => {
   await browser?.close();
-  for (const app of apps) await app.close();
+  for (const app of apps) await app.close().catch(() => {});
 });

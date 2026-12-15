@@ -66,7 +66,7 @@ let quitting = false;
 let dialogOpen = false;
 
 const manualDevices = new Map(); // id -> { id, name, address, port }
-let sessionHistory = []; // Temporary QR peers have no persistent identity.
+let sessionHistory = []; // Keep QR messages in memory only.
 const transfers = new Map(); // id -> transfer view model
 const outgoingAborts = new Map(); // id -> AbortController
 const prompts = new Map(); // id -> { resolve, data }
@@ -618,7 +618,9 @@ function registerIpc() {
   });
   handle('refresh', () => discovery?.refresh());
   handle('respond-prompt', (id, answer) => {
-    prompts.get(id)?.finish(answer === true);
+    const pending = prompts.get(id);
+    const remember = pending?.data.kind === 'room-join' && pending.data.canRemember && answer === 'remember';
+    pending?.finish(remember ? 'remember' : answer === true);
   });
   handle('pending-prompts', () => [...prompts.values()].map((p) => p.data));
   handle('cancel-transfer', (id) => outgoingAborts.get(id)?.abort());
@@ -772,12 +774,14 @@ app.whenReady().then(async () => {
   await startNetwork();
   rooms = new RoomManager({
     node, prompt,
+    store: new JsonStore(path.join(dataDir, 'qr-devices.json'), {}),
     changed: () => {
-      const active = new Set(rooms.devices().map(d => d.id));
+      const active = new Set(rooms.devices().filter(d => d.online).map(d => d.id));
       sessionHistory = sessionHistory.filter(h => active.has(h.peer.id));
       pushState('devices', 'room', 'history');
     },
   });
+  await rooms.restore();
   createMainWindow();
   createPopup();
   createTray();

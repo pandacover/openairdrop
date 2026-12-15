@@ -25,6 +25,7 @@
       <p>Everyone in this session can see your device name and offer you files and messages.</p>
       <label for="name">Your device name</label>
       <input id="name" maxlength="64" autocomplete="off" required>
+      <label id="remember-row"><input type="checkbox" id="remember" checked> Remember this browser</label>
       <button class="primary">Join session</button>
       <p class="note">Only join on trusted Wi-Fi. Keep this page open while sharing.</p>
     </form>
@@ -47,8 +48,16 @@
         <p id="status" role="status"></p>
       </form>
       <p class="note">Keep this page open to receive transfers. Up to 128 MiB per send.</p>
+      <p class="note" id="saved-note" hidden>Bookmark this page to reconnect. Your inbox stays in this tab only.</p>
     </section>
-    <section id="ended" hidden><h1>Disconnected</h1><p>Scan a current Beam code to join again.</p></section>
+    <section id="ended" hidden>
+      <h1 id="end-title">Disconnected</h1>
+      <p id="end-info">Scan a current Beam code to join again.</p>
+      <div class="actions" id="saved-actions" hidden>
+        <button class="primary" id="reconnect">Reconnect</button>
+        <button id="forget">Forget host</button>
+      </div>
+    </section>
     <section id="inbox" hidden>
       <h2>Received</h2>
       <p class="note">Save files before closing this page.</p>

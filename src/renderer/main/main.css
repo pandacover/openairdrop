@@ -472,6 +472,7 @@ body {
   border: 1px solid var(--border);
   border-radius: 8px;
 }
+.modal-card .row,
 .group .row {
   display: flex;
   align-items: center;
@@ -480,6 +481,10 @@ body {
   min-height: 44px;
   padding: 7px 12px;
 }
+.modal-card .row { padding-inline: 0; gap: 8px; }
+.modal-card .label small { white-space: normal; }
+#room-origin { user-select: text; font-size: 12px; }
+#saved-host button { max-width: 70%; overflow: hidden; text-overflow: ellipsis; }
 .group .row + .row {
   border-top: 1px solid var(--border);
 }

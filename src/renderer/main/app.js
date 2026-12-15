@@ -107,10 +107,10 @@ function renderPane(switched = false) {
   }
   showSection('thread');
   $('thread-name').textContent = d.name;
-  $('unpair').hidden = d.session && state.room?.role !== 'host';
-  $('unpair').textContent = d.session ? 'Disconnect' : 'Unpair';
+  $('unpair').hidden = d.session && state.room?.role === 'guest';
+  $('unpair').textContent = d.remembered ? 'Forget' : d.session ? 'Disconnect' : 'Unpair';
   $('thread-sub').textContent = [d.online ? d.address || 'Online' : 'Offline', platformName(d.platform)].filter(Boolean).join(' · ');
-  if (d.session) $('thread-sub').textContent = 'QR session';
+  if (d.session) $('thread-sub').textContent = d.online ? 'QR session' : 'Offline · QR session';
   const text = $('composer-text');
   text.disabled = !d.online;
   text.placeholder = d.online ? `Message ${d.name}` : `${d.name} is offline`;
@@ -340,9 +340,10 @@ document.addEventListener('drop', async (e) => {
 $('unpair').addEventListener('click', async () => {
   const d = device(view.selected);
   const ok = await localConfirm({
-    title: d.session ? `Disconnect ${d.name}?` : `Unpair ${d.name}?`,
-    body: d.session ? 'This removes the device for everyone in this session.' : 'You will need to pair again before exchanging messages or files.',
-    confirm: d.session ? 'Disconnect' : 'Unpair',
+    title: d.remembered ? `Forget ${d.name}?` : d.session ? `Disconnect ${d.name}?` : `Unpair ${d.name}?`,
+    body: d.remembered ? 'This device will need a fresh invitation and your approval to reconnect.' :
+      d.session ? 'This removes the device for everyone in this session.' : 'You will need to pair again before exchanging messages or files.',
+    confirm: d.remembered ? 'Forget' : d.session ? 'Disconnect' : 'Unpair',
     danger: true,
   });
   if (ok && d.session) await window.beam.room('drop', d.id);
@@ -407,8 +408,9 @@ async function openRoom() {
   renderPane();
   const networks = await window.beam.room('networks');
   $('room-network').replaceChildren(...networks.map(n => el('option', { value: n.address }, n.name + '  ·  ' + n.address)));
+  if (networks.some(n => n.address === state.room?.address)) $('room-network').value = state.room.address;
   $('room-host').disabled = !networks.length;
-  if (!networks.length) $('room-network').append(el('option', {}, 'Connect to a private network'));
+  if (!networks.length) $('room-network').append(el('option', { value: '' }, 'Connect to a private network'));
   renderRoom();
 }
 
@@ -421,25 +423,32 @@ function roomTime() {
 
 function renderRoom() {
   const room = state.room || {};
-  const count = state.devices.filter(d => d.session).length;
+  const count = state.devices.filter(d => d.session && d.online).length;
   $('room-label').textContent = room.role ? 'Manage QR session' : 'Connect by QR';
   $('room-start').hidden = !!room.role;
+  $('room-host').disabled = room.retrying || !$('room-network').value;
+  $('room-join').hidden = !!room.retrying;
   $('room-hosting').hidden = room.role !== 'host';
   $('room-guest').hidden = room.role !== 'guest';
-  $('room-info').hidden = !room.role || !!room.code;
+  $('room-info').hidden = !room.role || !!room.code || !!room.reconnecting;
   $('room-count').textContent = count ? count + ' connected' : '';
-  $('room-stop').hidden = !room.role;
-  $('room-stop').textContent = room.role === 'host' ? 'End session' : 'Leave session';
+  $('room-stop').hidden = !room.role && !room.retrying;
+  $('room-stop').textContent = room.retrying ? 'Stop retrying' : room.role === 'host' ? 'End session' : 'Leave session';
+  $('saved-host').hidden = !room.savedHost || room.retrying;
+  $('resume-guest').textContent = 'Reconnect to ' + room.savedHost;
+  $('room-origin').textContent = room.origin || '';
   $('room-error').textContent = room.error || '';
   $('room-qr').hidden = $('room-copy').hidden = !room.qr;
   if (room.qr) $('room-qr').src = room.qr;
   else $('room-qr').removeAttribute('src');
-  $('room-heading').textContent = room.qr ? 'Scan to join' : 'Invite expired';
+  $('room-heading').textContent = room.qr ? 'Scan to join' : 'Ready for remembered devices';
+  $('room-help').hidden = !room.qr;
   $('room-time').textContent = 'Create a new code to add more devices.';
   roomTime();
-  $('guest-heading').textContent = room.code ? 'Waiting for approval' : 'Connected to Beam';
+  $('guest-heading').textContent = room.reconnecting ? 'Reconnecting…' : room.code ? 'Waiting for approval' : 'Connected to Beam';
   $('guest-code').replaceChildren(...(room.code ? [codeBoxes(room.code)] : []));
-  $('guest-instructions').textContent = room.code ? 'Check that the host shows this code before approving.' : 'You can send to everyone in this session.';
+  $('guest-instructions').textContent = room.reconnecting ? 'Waiting for ' + room.savedHost + ' on the same network.' :
+    room.code ? 'Check that the host shows this code before approving.' : 'You can send to everyone in this session.';
 }
 
 async function roomAction(action, value) {
@@ -459,8 +468,10 @@ $('room-copy').onclick = async () => {
   setTimeout(() => { $('room-copy').textContent = 'Copy link'; }, 1500);
 };
 $('room-renew').onclick = () => roomAction('renew');
+$('resume-guest').onclick = () => roomAction('resume');
+$('forget-host').onclick = () => roomAction('forget-host');
 $('room-stop').onclick = async () => {
-  if (state.room?.role === 'host' && state.devices.some(d => d.session) &&
+  if (state.room?.role === 'host' && state.devices.some(d => d.session && d.online) &&
       !await localConfirm({ title: 'End QR session?', body: 'All guests will disconnect and unfinished transfers will stop.', confirm: 'End session', danger: true })) return;
   await roomAction('stop');
 };
@@ -644,7 +655,8 @@ function answerPrompt(p, value) {
     p.resolve(value);
     showPrompt();
   } else {
-    window.beam.respondPrompt(p.id, value);
+    const remember = value && p.kind === 'room-join' && p.canRemember && p.remember !== false;
+    window.beam.respondPrompt(p.id, remember ? 'remember' : value);
   }
 }
 
@@ -665,6 +677,10 @@ function showPrompt() {
       el('h2', {}, `Let ${p.name} join?`),
       el('p', {}, 'Check the code on the other screen. This device will be able to see and send to everyone in the QR session.'),
       codeBoxes(p.sas),
+      p.canRemember ? el('label', { class: 'row' },
+        el('span', { class: 'label' }, 'Remember this device', el('small', {}, 'Let it reconnect automatically when Beam starts.')),
+        el('input', { type: 'checkbox', class: 'switch', id: 'remember-guest', checked: p.remember !== false,
+          onchange: e => { p.remember = e.target.checked; } })) : null,
       actions('Decline', 'Codes match'),
     ];
   } else if (p.kind === 'pair-incoming') {

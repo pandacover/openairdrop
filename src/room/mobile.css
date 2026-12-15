@@ -28,6 +28,8 @@ textarea { resize: vertical; }
 button, .attach { text-align: center; cursor: pointer; font-weight: 550; }
 button:disabled { opacity: .35; }
 .primary { color: var(--bg); background: var(--text); border-color: var(--text); }
+#remember-row { display: flex; align-items: center; gap: 10px; margin: 18px 0; font-size: 15px; }
+#remember { width: 19px; height: 19px; min-height: 0; margin: 0; }
 #leave, article button, #attachments button {
   color: var(--muted); margin-left: auto; width: auto; border: none; padding: 4px 0; font-size: 14px;
 }

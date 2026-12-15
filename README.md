@@ -1,6 +1,6 @@
 # Beam
 
-Send text and files on the same network. Beam runs on Windows, macOS and Linux (Electron). Phones and other computers can join a temporary QR session in a browser.
+Send text and files on the same network. Beam runs on Windows, macOS and Linux (Electron). Phones and other computers can pair through a browser using a QR code.
 
 - **Quick send from anywhere.** Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> (<kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> on macOS) to open a small floating box. Type, paste or drop files, then press <kbd>Enter</kbd>.
 - **Finds devices automatically** over UDP broadcast. If your network blocks broadcasts, you can add a device by IP address.
@@ -26,15 +26,19 @@ Received files go to `Downloads/Beam` (you can change this in Settings). Receive
 
 1. On one computer, open **Connect by QR**, choose the Wi-Fi or Ethernet interface and select **Show QR code**.
 2. Scan with the phone's Camera app. Open the link, enter a recognizable device name and tap **Join session**. A laptop can open **Copy link** in a browser or paste that link into **Connect by QR → Join another session** in Beam.
-3. Compare the six digits on the joining screen with the host's prompt. Approve only if they match. Repeat with the same QR code for each device. Invites expire after five minutes. **New code** replaces the invitation without removing existing guests.
+3. Compare the six digits on the joining screen with the host's prompt. Approve only if they match. Leave **Remember this browser** and **Remember this device** checked to reconnect automatically. For a one-time visitor, turn either option off. Invites expire after five minutes. **New code** replaces the invitation without removing existing guests.
 4. Pick the recipient in **Send to**, the desktop sidebar, or Quick Send. The recipient accepts each transfer. On a phone, use **Save** in the inbox to download each file before leaving the page.
-5. Keep the host running and the browser pages open. The host can **Disconnect** a guest or **End session** for everyone. If a phone suspends the page and disconnects, scan again.
+5. Bookmark the page after joining. Reopen it in the same browser on the same Wi-Fi to reconnect. The tab needs to be open to receive transfers. Its inbox is cleared on reload.
+
+Beam restores the last active QR host or guest connection at startup. The host reuses its saved local address and port without issuing a new invitation. Remembered guests appear offline until they reconnect. **End session** pauses hosting, and **Show QR code** on the same interface starts it again. **Leave session** pauses a desktop guest until you select **Reconnect**. Select **Forget** on the host to revoke a device even when it is offline. A changed local address, cleared browser storage or private browsing may require another scan.
+
+A remembered browser stores a signing key in local site storage. Desktop clients use the existing Beam identity. The host stores approved public keys and names in `qr-devices.json`. Both sides verify signatures on reconnect, with a fresh challenge and fresh transfer keys. An expired invite cannot reconnect a client by itself.
 
 Use trusted Wi-Fi. The QR URL pins the session host's public key and carries a random invitation secret in the fragment. The host serves the browser code over local HTTP, so an attacker who can replace that page could compromise a browser session. The host controls the device directory. Only approved session members are listed. Existing desktop pairings stay private.
 
 Each participant generates a temporary X25519 key pair. Transfers use separate per-direction keys and authenticated XSalsa20-Poly1305 packets with sequence checks. The host sees routes and traffic sizes and forwards encrypted guest-to-guest packets without recording their contents in history. Desktop QR conversations stay in memory until the device leaves. Saved desktop files remain in the configured downloads folder.
 
-The host binds a temporary TCP port on the selected private IPv4 interface. The network must allow devices to reach that port. QR sessions support up to 16 guests, 64 files and 128 MiB per batch, and one incoming batch per device at a time. Browser inboxes hold up to 256 MiB or 100 batches. Paired desktop transfers keep their original streaming protocol.
+The host binds a TCP port on the selected private IPv4 interface. The network must allow devices to reach that port. QR sessions support up to 16 guests, 64 files and 128 MiB per batch, and one incoming batch per device at a time. Browser inboxes hold up to 256 MiB or 100 batches. Paired desktop transfers keep their original streaming protocol.
 
 ### Quick-send popup keys
 
@@ -75,7 +79,7 @@ The repository must be **public**, since installed apps read releases without a 
 | Job | Runner | Output (artifact) |
 | --- | --- | --- |
 | Windows x64 | `windows-latest` | `Beam-Setup-x.y.z.exe` (NSIS) + `latest.yml`, after `npm test` passes |
-| macOS Apple silicon (arm64 only) | `macos-latest` | `Beam-x.y.z-arm64.dmg`, plus the `.zip` and `latest-mac.yml` used by the updater |
+| macOS Apple silicon (arm64 only) | `macos-15` | `Beam-x.y.z-arm64.dmg`, plus the `.zip` and `latest-mac.yml` used by the updater |
 
 To publish a release, create one on GitHub with a tag such as `v0.0.2`, or push a tag from git. CI attaches the installers to it. See [Updates](#updates).
 
