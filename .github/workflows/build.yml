@@ -58,7 +58,8 @@ jobs:
 
   macos:
     name: macOS (Apple silicon)
-    runs-on: macos-15 # arm64 runner
+    # Package the arm64 Electron binary without relying on the hosted arm64 queue.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
@@ -110,6 +111,17 @@ jobs:
             "
             npx electron-builder --mac --arm64 --publish never --config adhoc-build.json
           fi
+
+      - name: Verify Apple silicon package
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=dist/mac-arm64/Beam.app
+          lipo -verify_arch arm64 "$app/Contents/MacOS/Beam"
+          codesign --verify --deep --strict "$app"
+          test -s dist/*-arm64.dmg
+          test -s dist/*-arm64.zip
+          test -s dist/latest-mac.yml
 
       - uses: actions/upload-artifact@v4
         with:
