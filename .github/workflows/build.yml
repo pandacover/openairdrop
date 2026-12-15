@@ -117,7 +117,7 @@ jobs:
         run: |
           set -euo pipefail
           app=dist/mac-arm64/Beam.app
-          lipo -verify_arch arm64 "$app/Contents/MacOS/Beam"
+          lipo "$app/Contents/MacOS/Beam" -verify_arch arm64
           codesign --verify --deep --strict "$app"
           test -s dist/*-arm64.dmg
           test -s dist/*-arm64.zip
