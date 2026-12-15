@@ -75,7 +75,7 @@ The repository must be **public**, since installed apps read releases without a 
 | Job | Runner | Output (artifact) |
 | --- | --- | --- |
 | Windows x64 | `windows-latest` | `Beam-Setup-x.y.z.exe` (NSIS) + `latest.yml`, after `npm test` passes |
-| macOS Apple silicon (arm64 only) | `macos-14` | `Beam-x.y.z-arm64.dmg`, plus the `.zip` and `latest-mac.yml` used by the updater |
+| macOS Apple silicon (arm64 only) | `macos-latest` | `Beam-x.y.z-arm64.dmg`, plus the `.zip` and `latest-mac.yml` used by the updater |
 
 To publish a release, create one on GitHub with a tag such as `v0.0.2`, or push a tag from git. CI attaches the installers to it. See [Updates](#updates).
 

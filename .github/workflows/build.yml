@@ -58,7 +58,7 @@ jobs:
 
   macos:
     name: macOS (Apple silicon)
-    runs-on: macos-14 # arm64 runner
+    runs-on: macos-latest # arm64 runner
     steps:
       - uses: actions/checkout@v4
 
